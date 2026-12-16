@@ -4,20 +4,24 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f5f2;color:#201d20;font:15px/1.5 Arial,sans-serif}main,header{max-width:1120px;margin:auto;padding:24px}header,nav,footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}header,footer{border-bottom:1px solid #ccc5c4}a{color:inherit}small,header,dt{font: bold 12px/1.6 monospace;letter-spacing:1px;text-transform:uppercase}h1{font-size:clamp(36px,5vw,62px);letter-spacing:-.055em;line-height:1.05;margin:18px 0}p{max-width:720px;color:#61595e}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #d4ced0;padding:10px;border-radius:6px;max-width:100%}button,select{cursor:pointer}button:hover{border-color:#473342}button[aria-pressed=true],#download{background:#211e21;color:white}section{background:#262225;color:white;border-radius:12px;padding:24px;margin:26px 0}section input{background:transparent;color:white;border:0;border-bottom:1px solid #746670;border-radius:0;width:100%;padding:6px 0}#hotel{font-size:24px;font-weight:bold}dl{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0 0}dt{color:#ebdce6}dd{font-size:38px;margin:0}dl div:nth-child(2){color:#ffaf98}dl div:nth-child(3){color:#efd696}dl div:last-child{color:#b4dccb}
 nav div{display:flex;flex-wrap:wrap;gap:5px}article{background:white;border:1px solid #ddd7d5;margin:16px 0;padding:20px;border-radius:10px}h2{font-size:19px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}label{display:block;font-size:14px}select{display:block;width:100%;margin:6px 0}b{font-size:12px;display:inline-block;border-radius:5px;padding:3px 8px;background:#eee}.Conflict{background:#ffe4da;color:#912f10}.Missing{background:#fff1ca;color:#744e02}.Match{background:#dbf3e7;color:#18553a}article p{margin-bottom:0;font-size:14px}footer{padding:18px 0;font-size:13px}@media(max-width:680px){.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr 1fr}main{padding:14px}section{padding:16px}}
-</style>
+#sourcePanel input,textarea{width:100%;display:block;margin:6px 0 12px;font:inherit;padding:10px;border:1px solid #cabfc6;border-radius:6px}#sourcePanel nav{margin-top:16px}#scan{background:#262225;color:white}.quote{font-size:13px;color:#635962;overflow-wrap:anywhere;margin-top:8px}#score{color:#c9efdd;margin-top:12px}button:disabled{opacity:.5}</style>
 <header><a href="https://github.com/pperezalves">Patricia Perez</a> Hospitality / Search tools</header>
-<main><small>Interactive demo · Fictional listings</small>
+<main><small>Hotel policy audit · Beta</small>
 <h1>OTA &amp; Brand<br>Consistency Checker</h1>
 <p>Do guests see the same policies on every booking channel? Compare one room and rate for the same stay dates. Edit the values below to test a scenario or start with a blank audit.</p>
-<section>
+<article id="sourcePanel"><h2>Review a hotel</h2>
+<p>Enter the official policy or FAQ URL and up to two listing URLs. Use public HTTPS pages in English. If a site blocks access, paste the policy text instead. Pasted text takes priority.</p>
+<div class="grid" id="sources"></div>
+<nav><button id="scan">Compare sources →</button><span id="message" role="status"></span></nav>
+<p>Running a comparison replaces the sample below. Verify suggested values against each source. No API keys or external AI services.</p></article><section><small id="mode"></small>
 <label>Property<input id="hotel" value="Marlow Cove Hotel"></label>
 <label>Room, rate &amp; dates<input id="stay" value="Garden King · Flexible rate · 12–14 May 2027"></label>
-<dl id="stats" aria-live="polite"></dl></section>
+<dl id="stats" aria-live="polite"></dl><div id="score"></div></section>
 <nav><div id="filters"></div><button id="download">Export all to CSV ↓</button></nav>
 <p id="summary"></p>
 <div id="rows"></div>
 <nav><button id="reset">Restore demo</button><button id="blank">Start blank audit</button></nav>
-<p>Manual comparison only. No live listings are fetched. “Missing” means a value is unavailable on either side. Confirm the official policy with the property before requesting updates. Changes stay in this tab until you reload or reset.</p>
+<p>English keyword rules can miss or misread terms. No automatic listing discovery. “Missing” means a value is unavailable on either side. Confirm the official policy with the property before requesting updates. Changes stay in this tab until you reload or reset.</p>
 <footer>Built by Patricia Perez <a href="https://github.com/pperezalves/ota-consistency-checker">View project ↗</a></footer>
 </main>
 <script>
@@ -27,25 +31,85 @@ const el=id=>document.getElementById(id),fields=[
 ['Parking',['Free','Paid','Unavailable'],[2,0,2],'Check if the fee applies to valet or self-parking.'],
 ['Pets',['Allowed','Dogs only','Not allowed'],[2,3,0],'Verify pet restrictions separately from service animal policies.'],
 ['Cancellation',['Free until 24h before arrival','Free until 48h before arrival','Non-refundable'],[2,2,2],'Check the rate terms and cancellation deadline.'],
-['Wi-Fi',['Included','Paid','Unavailable'],[1,1,1],'Confirm whether Wi-Fi is included in guest rooms.']];
+['Wi-Fi',['Included','Paid','Unavailable'],[1,1,1],'Confirm whether Wi-Fi is included in guest rooms.'],
+['Check-out',Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00'),[12,12,12],'Confirm the standard departure time.'],
+['Minimum age',['18','21','25'],[1,1,2],'Confirm whether this applies to all guests or only the person checking in.']];
 const channels=['Official site','OTA A','OTA B'],modes=['All','Conflict','Missing','Match'];
 let data,filter;
+function extract(text){
+let t=text.replace(/\s+/g,' ').replace(/[‑–]/g,'-'),hits=Array.from({length:8},()=>new Map());
+function add(i,v,m){hits[i].set(v,t.slice(Math.max(0,m.index-18),m.index+m[0].length+20))}
+for(let m of t.matchAll(/\bcheck[ -]?(in|out)(?: time)?(?: is| starts)?(?: from| at| by| until)?\s*:?\s*(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\.?)?(?!\d)/gi)){
+let h=+m[2];if((m[3]&&m[3]!=='00')||h>23||(!m[4]&&!m[3]&&h<=12))continue;
+if(m[4]){if(!h||h>12)continue;h=h%12+(/p/i.test(m[4])?12:0)}add(m[1].toLowerCase()==='in'?1:6,h+1,m)}
+for(let m of t.matchAll(/(?:minimum (?:check-in )?age(?: is)?|guests must be|ages?)\s*:?\s*(18|21|25)\b/gi))add(7,['18','21','25'].indexOf(m[1])+1,m);
+for(let [i,v,re] of [
+[0,1,/\b(?:complimentary breakfast|free breakfast|breakfast (?:is )?included)\b/gi],
+[0,2,/breakfast (?:is )?(?:available for (?:a fee|an extra charge)|costs extra|at an extra charge)/gi],
+[2,1,/\b(?:free (?:self[- ]?)?parking|complimentary parking|parking is free)\b/gi],
+[2,2,/\b(?:paid parking|parking fee|parking costs)\b/gi],
+[2,3,/\bno parking available\b/gi],
+[3,3,/\b(?:pets (?:are )?not allowed|no pets allowed|pets prohibited)\b/gi],
+[3,2,/\bdogs only\b/gi],[3,1,/\bpets (?:are )?(?:allowed|welcome)\b/gi],
+[4,3,/\bnon[- ]refundable rate\b/gi],
+[5,1,/\b(?:(?:free|complimentary) wi-?fi|wi-?fi (?:is )?(?:free|included))\b/gi],
+[5,2,/\bwi-?fi (?:for a fee|costs extra)\b/gi]
+])for(let m of t.matchAll(re))if(!/\b(?:no|not|without) $/i.test(t.slice(0,m.index)))add(i,v,m)
+return hits.map(h=>[h.size===1?[...h.keys()][0]:0,[...h.values()].join(' / ')])}
+let evidence=[],links=[],busy=false;
+el('sources').innerHTML=channels.map((c,j)=>'<div><label>'+c+' URL<input type="url" id="url'+j+'" placeholder="https://…"></label><label>Policy text · optional<textarea id="text'+j+'" rows="3" placeholder="Paste public policies"></textarea></label><span id="msg'+j+'"></span></div>').join('');
+async function read(j){
+let url=el('url'+j).value.trim(),txt=el('text'+j).value.trim(),msg=el('msg'+j);
+msg.textContent='';
+try{
+if(url){let u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error();links[j]=u.href}
+if(!txt&&!url){msg.textContent='No source supplied';return}
+let pasted=!!txt;
+if(!pasted){
+let res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(10000)});
+if(!res.ok||!res.headers.get('content-type')?.includes('text/html'))throw Error();
+let template=document.createElement('template');template.innerHTML=(await res.text()).slice(0,3000000);
+template.content.querySelectorAll('script,style,noscript,iframe,svg').forEach(n=>n.remove());
+let w=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),n;while(n=w.nextNode())txt+=' '+n.data;
+}
+let found=extract(txt.slice(0,500000));evidence[j]=found;
+let count=found.filter(x=>x[0]).length;
+msg.textContent=(pasted?'Pasted text':'Page')+' · '+count+' suggestions'+(count?'':' · Check the policy text');
+}catch{msg.textContent='Unable to read. Check URL or paste text.'}}
+el('scan').onclick=async()=>{
+if(busy)return;
+if(!el('url0').value.trim()&&!el('text0').value.trim()){el('message').textContent='Add the official source first.';return}
+busy=true;el('message').textContent='Checking sources…';
+document.querySelectorAll('button,input,textarea,select').forEach(n=>n.disabled=true);
+let name=el('hotel').value,stay=el('stay').value;
+try{
+start(true);if(name!==el('hotel').defaultValue)el('hotel').value=name;
+if(stay!==el('stay').defaultValue)el('stay').value=stay;
+await Promise.all(channels.map((_,j)=>read(j)));
+fields.forEach((f,i)=>channels.forEach((_,j)=>{
+let [val,quote]=evidence[j]?.[i]||[0,''],s=el('s'+i+j);s.selectedIndex=data[i][j]=val;
+if(quote){let q=document.createElement('div');q.textContent=(val?'':'Ambiguous · ')+quote;q.className='quote';s.parentNode.append(q)}
+}));
+refresh();el('message').textContent='Review each source status below its URL.';
+}finally{busy=false;document.querySelectorAll('button,input,textarea,select').forEach(n=>n.disabled=false)}};
+
 function status(i,j){let [ref]=data[i],val=data[i][j];return !ref||!val?'Missing':ref===val?'Match':'Conflict'}
 function refresh(){let counts=[0,0,0,0],visible=0;
 fields.forEach((f,i)=>{let show=filter===0,issue=false;
 for(let j of [1,2]){let s=status(i,j),k=modes.indexOf(s),badge=el('b'+i+j);badge.textContent=s;badge.className=s;counts[k]++;counts[0]++;show ||= filter===k;issue ||= k!==3}
-el('r'+i).hidden=!show;el('tip'+i).hidden=!issue;if(show)visible++});
+el('r'+i).hidden=!show;el('tip'+i).hidden=!issue;el('tip'+i).textContent=(['Breakfast','Pets','Cancellation','Minimum age'].includes(f[0])?'High priority · ':'Review · ')+f[3];if(show)visible++});
+let paired=counts[1]+counts[3];el('score').textContent='Consistency · '+(paired?Math.round(100*counts[3]/paired)+'%':'—')+' · '+paired+' of 16 pairs comparable';
 el('stats').innerHTML=counts.map((n,k)=>'<div><dt>'+['Comparisons','Conflicts','Missing','Matches'][k]+'</dt><dd>'+n+'</dd></div>').join('');
-el('summary').textContent=visible?'Showing '+visible+' of 6 policies · Two comparisons per policy.':'No policies match this filter.';
+el('summary').textContent=visible?'Showing '+visible+' of 8 policies · Two comparisons per policy.':'No policies match this filter.';
 Array.from(el('filters').children).forEach((b,k)=>b.setAttribute('aria-pressed',k===filter))}
 modes.forEach((s,k)=>{let b=document.createElement('button');b.textContent=['All','Conflicts','Missing','Matches'][k];b.onclick=()=>{filter=k;refresh()};el('filters').append(b)});
-function start(blank){filter=0;data=fields.map(f=>blank?[0,0,0]:f[2].slice());for(let id of ['hotel','stay'])el(id).value=blank?'':el(id).defaultValue;
+function start(blank){evidence=[];links=[];el("mode").textContent=blank?"Your audit":"Fictional example";if(!busy){el("message").textContent="";for(let j of [0,1,2]){el("url"+j).value=el("text"+j).value=el("msg"+j).textContent=""}}filter=0;data=fields.map(f=>blank?[0,0,0]:f[2].slice());for(let id of ['hotel','stay'])el(id).value=blank?'':el(id).defaultValue;
 el('rows').innerHTML=fields.map(([name,opts,_,tip],i)=>'<article id="r'+i+'"><h2>'+name+'</h2><div class="grid">'+channels.map((c,j)=>'<label>'+c+'<select aria-label="'+name+' '+c+'" id="s'+i+j+'">'+['Not listed',...opts].map((v,k)=>'<option '+(data[i][j]===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+(j?'<b id="b'+i+j+'"></b>':'<b>Reference</b>')+'</label>').join('')+'</div><p id="tip'+i+'">'+tip+'</p></article>').join('');
 fields.forEach((_,i)=>channels.forEach((_,j)=>el('s'+i+j).onchange=e=>{data[i][j]=e.target.selectedIndex;refresh()}));refresh()}
 el('reset').onclick=()=>{if(confirm('Replace current entries with demo data?'))start(false)};
 el('blank').onclick=()=>{if(confirm('Clear all entries? Export first to keep a copy.'))start(true)};
-el('download').onclick=()=>{let out=[['Property','Stay','Policy','Official','Channel','Listing','Status','Review']];
-fields.forEach(([name,opts,_,tip],i)=>{for(let j of [1,2])out.push([el('hotel').value,el('stay').value,name,opts[data[i][0]-1]||'Not listed',channels[j],opts[data[i][j]-1]||'Not listed',status(i,j),status(i,j)==='Match'?'':tip])});
+el('download').onclick=()=>{let out=[['Property','Stay','Policy','Official','Channel','Listing','Status','Review','Official URL','Official excerpt','Listing URL','Listing excerpt']];
+fields.forEach(([name,opts,_,tip],i)=>{for(let j of [1,2])out.push([el('hotel').value,el('stay').value,name,opts[data[i][0]-1]||'Not listed',channels[j],opts[data[i][j]-1]||'Not listed',status(i,j),status(i,j)==='Match'?'':tip,links[0]||'',evidence[0]?.[i][1]||'',links[j]||'',evidence[j]?.[i][1]||''])});
 let csv=out.map(row=>row.map(v=>'"'+(/^\s*[=+@-]/.test(v)?"'":"")+v.replaceAll('"','""')+'"').join(',')).join('\r\n');
 let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='hotel-audit.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 start(false)
